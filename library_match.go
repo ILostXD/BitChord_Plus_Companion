@@ -289,7 +289,8 @@ func (a *acquisitionService) librarySearch(ctx context.Context, query string, so
 // libraryDecision asks the library and decides. When the library can't be read it says
 // "download": a broken check must never silently block a request.
 func (a *acquisitionService) decideLibrary(ctx context.Context, artist, title, kind, album string, duration int) libraryDecision {
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	// Long enough for an album's tracks to be compared too (library album, then Deezer).
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if kind == "album" {
 		query := stripLabels(title)
@@ -298,12 +299,13 @@ func (a *acquisitionService) decideLibrary(ctx context.Context, artist, title, k
 			return libraryDecision{Action: decideDownload}
 		}
 		if d := decideAlbum(artist, title, albums); d.Action != decideDownload {
-			return d
+			return a.confirmAlbum(ctx, artist, artist, title, d, albums)
 		}
 		// The same title filed under another of the artist's names (Kanye West / Ye).
 		if sameTitleAlbum(title, albums) {
-			if d := decideAlbum(a.withAliases(ctx, artist), title, albums); d.Action != decideDownload {
-				return d
+			aliases := a.withAliases(ctx, artist)
+			if d := decideAlbum(aliases, title, albums); d.Action != decideDownload {
+				return a.confirmAlbum(ctx, aliases, artist, title, d, albums)
 			}
 		}
 		// Asked for as an album but really a single: fine if the library has that song.

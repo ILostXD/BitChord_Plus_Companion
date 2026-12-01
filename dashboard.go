@@ -36,13 +36,32 @@ func (a *acquisitionService) decide(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "job_not_found"})
 		return
 	}
-	if job.Status != "needs_review" || job.Error != "library_review" {
+	singles := job.Error == replaceSinglesReview
+	if job.Status != "needs_review" || job.Error != "library_review" && !singles {
 		a.mu.Unlock()
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "not_waiting_for_a_decision"})
 		return
 	}
 	snapshot := *job
 	snapshot.UpdatedAt = time.Now().UTC()
+	if singles {
+		// "download" is the yes to moving the singles out, "skip" keeps them where they are.
+		snapshot.Status, snapshot.Error = "skipped", ""
+		if input.Action == "download" {
+			snapshot.Status, snapshot.ReviewSummary = "in_library", "Replacing the singles with the album's songs"
+		}
+		err := a.updateLocked(&snapshot)
+		a.mu.Unlock()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "job_storage_failed"})
+			return
+		}
+		if input.Action == "download" {
+			go a.approveReplaceSingles(snapshot)
+		}
+		writeJSON(w, http.StatusOK, snapshot)
+		return
+	}
 	if input.Action == "skip" {
 		snapshot.Status, snapshot.Error = "skipped", ""
 	} else {

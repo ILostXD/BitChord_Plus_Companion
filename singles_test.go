@@ -12,7 +12,9 @@ import (
 	"testing"
 )
 
-func TestReplaceSinglesMovesThemAndRepointsPlaylists(t *testing.T) {
+// singlesFixture: a library with the album GMFU and a single of its song Bodies, and a fake
+// Navidrome for it. The function returns the last playlist rewrite.
+func singlesFixture(t *testing.T) (string, *acquisitionService, func() []string) {
 	library := t.TempDir()
 	write := func(rel string) {
 		p := filepath.Join(library, filepath.FromSlash(rel))
@@ -69,9 +71,14 @@ func TestReplaceSinglesMovesThemAndRepointsPlaylists(t *testing.T) {
 			t.Errorf("unexpected %s", r.URL.Path)
 		}
 	}))
-	defer nd.Close()
-	a := &acquisitionService{cfg: config{libraryPath: library, navidromeURL: nd.URL, navidromeUsername: "u", navidromePassword: "p"},
-		client: nd.Client(), jobs: map[string]*acquisitionJob{}}
+	t.Cleanup(nd.Close)
+	a := &acquisitionService{cfg: config{libraryPath: library, downloadPath: t.TempDir(), navidromeURL: nd.URL, navidromeUsername: "u", navidromePassword: "p"},
+		client: nd.Client(), jobs: map[string]*acquisitionJob{}, ctx: context.Background()}
+	return library, a, func() []string { mu.Lock(); defer mu.Unlock(); return rewritten }
+}
+
+func TestReplaceSinglesMovesThemAndRepointsPlaylists(t *testing.T) {
+	library, a, rewrites := singlesFixture(t)
 	n, err := a.replaceSingles(context.Background(), acquisitionJob{Artist: "Offset", Title: "GMFU", Kind: "album"})
 	if err != nil || n != 1 {
 		t.Fatalf("replaced %d, %v", n, err)
@@ -91,8 +98,54 @@ func TestReplaceSinglesMovesThemAndRepointsPlaylists(t *testing.T) {
 			t.Fatalf("%s was touched", kept)
 		}
 	}
-	got, _ := json.Marshal(rewritten)
+	got, _ := json.Marshal(rewrites())
 	if string(got) != `["p1","z","a2","y"]` {
 		t.Fatalf("playlist rewritten as %s", got)
+	}
+}
+
+// With Replace singles on, an added album only asks: nothing moves until the user says yes.
+func TestReplaceSinglesAsksBeforeMoving(t *testing.T) {
+	library, a, rewrites := singlesFixture(t)
+	if err := a.proposeReplaceSingles(context.Background(), acquisitionJob{Artist: "Offset", Title: "GMFU", Kind: "album"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(library, "Offset/Bodies/01 Bodies.flac")); err != nil {
+		t.Fatal("the single was moved without asking")
+	}
+	if rewrites() != nil {
+		t.Fatal("a playlist was rewritten without asking")
+	}
+	var asked *acquisitionJob
+	for _, j := range a.jobs {
+		if j.Status == "needs_review" && j.Error == replaceSinglesReview {
+			asked = j
+		}
+	}
+	if asked == nil || !strings.Contains(asked.ReviewSummary, "Bodies") {
+		t.Fatalf("no question recorded: %+v", a.jobs)
+	}
+	// Asking twice for the same album leaves one question.
+	_ = a.proposeReplaceSingles(context.Background(), acquisitionJob{Artist: "Offset", Title: "GMFU", Kind: "album"})
+	if len(a.jobs) != 1 {
+		t.Fatalf("%d questions", len(a.jobs))
+	}
+
+	// "Keep" leaves everything; the yes moves the single.
+	answer := func(action string) int {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{"action":"`+action+`"}`))
+		req.SetPathValue("jobId", asked.ID)
+		a.decide(rec, req)
+		return rec.Code
+	}
+	if code := answer("skip"); code != http.StatusOK || a.jobs[asked.ID].Status != "skipped" {
+		t.Fatalf("keep: %d %s", code, a.jobs[asked.ID].Status)
+	}
+	if _, err := os.Stat(filepath.Join(library, "Offset/Bodies/01 Bodies.flac")); err != nil {
+		t.Fatal("kept single was moved")
+	}
+	if code := answer("download"); code != http.StatusConflict {
+		t.Fatalf("an answered question was answered again: %d", code)
 	}
 }
