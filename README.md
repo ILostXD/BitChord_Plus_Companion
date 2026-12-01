@@ -269,7 +269,7 @@ Companion never adds a lossy file by itself: an slskd result is only considered 
 
 If nothing lossless exists, the app can add JioSaavn's copy instead (off by default, switch on the Requests page): it hands Companion the song's stream (only `*.saavncdn.com` addresses are accepted), and Companion downloads, tags and files it. Albums come one song per call.
 
-An album only counts as already in your library when its songs are: the album's tracklist (from Deezer) is compared with the library album's songs, title by title. If songs are missing, or the tracks can't be compared, the companion asks instead of skipping or downloading.
+An album only counts as already in your library when its songs are: the album's tracklist (from Deezer) is compared with the library album's songs, title by title. If songs are missing (you have the standard edition and the deluxe is asked for, say), or the tracks can't be compared, the companion asks whether to keep yours or download this one. Your answer is remembered for that album for good (`glaze/edition-choices.json` in the download folder), so it never asks about it again.
 
 The library check also understands an artist's other names: when your library has an album of the same title under a different credit, MusicBrainz aliases decide (Kanye West / Ye).
 
@@ -277,7 +277,7 @@ The library check also understands an artist's other names: when your library ha
 
 Two settings on the app's Requests page (`GET`/`POST /api/v1/acquisition/jobs/settings`), both off by default:
 
-- **Replace singles with the album.** When an album is added, the companion checks which of its songs your library also has on single releases (1–3 songs, same title, same artist) and asks first: the question shows up in Requests and on the dashboard. Only after you say yes are those singles moved to `<library>/.replaced-singles/<date>/` (Navidrome skips hidden folders; nothing is deleted), the library is rescanned, and every playlist that held them is rewritten in its own order with the album's tracks. Only the configured account's playlists can be edited.
+- **Replace singles with the album.** When an album is added, its songs your library has on single releases (1–3 songs, named after the song, same artist) are moved to `<library>/.replaced-singles/<date>/` (Navidrome skips hidden folders; nothing is deleted), the library is rescanned, and every playlist that held them is rewritten in its own order with the album's tracks. Only the configured account's playlists can be edited.
 - **Get the whole album** once *one*, *half* or *all* of its singles are in your library: after a song arrives, its parent album and that album's singles come from Deezer.
 
 ## Requests dashboard

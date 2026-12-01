@@ -52,15 +52,17 @@ func listSome(names []string, n int) string {
 	return fmt.Sprintf("%s and %d more", strings.Join(names[:n], ", "), len(names)-n)
 }
 
-// sameAlbum: the library album a request names, by base title and a shared credit.
-func sameAlbum(artist, title string, library []libAlbum) (libAlbum, bool) {
+// sameAlbums: every library album a request names, by base title and a shared credit (the
+// standard and the deluxe edition can both be there).
+func sameAlbums(artist, title string, library []libAlbum) []libAlbum {
 	want, wantArtists := baseTitle(title), credits(artist)
+	var out []libAlbum
 	for _, al := range library {
 		if baseTitle(al.Title) == want && overlap(wantArtists, credits(append([]string{al.Artist}, al.Artists...)...)) {
-			return al, true
+			out = append(out, al)
 		}
 	}
-	return libAlbum{}, false
+	return out
 }
 
 // ---- Lookups ---------------------------------------------------------------------------------
@@ -116,15 +118,27 @@ func (a *acquisitionService) catalogueTracks(ctx context.Context, artist, title 
 // skip or a deluxe question (both from a name match) are looked at again. [artist] may carry
 // the artist's other names for matching; [asked] is the credit as requested, for the search.
 func (a *acquisitionService) confirmAlbum(ctx context.Context, artist, asked, title string, d libraryDecision, albums []libAlbum) libraryDecision {
-	match, ok := sameAlbum(artist, title, albums)
-	if !ok {
+	matches := sameAlbums(artist, title, albums)
+	if len(matches) == 0 {
 		return d
 	}
-	have, err := a.librarySongTitles(ctx, match.ID)
-	if err != nil {
-		// The library answered the search a moment ago; without its tracks, ask rather than guess.
-		return libraryDecision{decideReview, fmt.Sprintf("“%s” is in your library, but its songs couldn't be read to compare", match.Title)}
-	}
 	want, wantErr := a.catalogueTracks(ctx, asked, title)
-	return decideByTracks(match.Title, have, want, wantErr)
+	// Of the editions the library has, the one closest to what is asked for decides.
+	var best libraryDecision
+	bestMissing := -1
+	for _, match := range matches {
+		have, err := a.librarySongTitles(ctx, match.ID)
+		if err != nil {
+			continue
+		}
+		missing := len(missingTracks(want, have))
+		if bestMissing < 0 || missing < bestMissing {
+			best, bestMissing = decideByTracks(match.Title, have, want, wantErr), missing
+		}
+	}
+	if bestMissing < 0 {
+		// The library answered the search a moment ago; without its tracks, ask rather than guess.
+		return libraryDecision{decideReview, fmt.Sprintf("“%s” is in your library, but its songs couldn't be read to compare", matches[0].Title)}
+	}
+	return best
 }

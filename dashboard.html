@@ -128,19 +128,15 @@ function render(all) {
     const k = [j.Artist, j.Title, j.Kind, j.AlbumTitle].join('|').toLowerCase();
     if (seen.has(k)) return false; seen.add(k); return true;
   });
-  const asking = j => j.Status === 'needs_review' && (j.Error === 'library_review' || j.Error === 'replace_singles');
-  const ask = jobs.filter(asking);
+  const ask = jobs.filter(j => j.Status === 'needs_review' && j.Error === 'library_review');
   const active = jobs.filter(j => ['searching', 'downloading', 'importing', 'moved'].includes(j.Status));
   const done = jobs.filter(j => j.Status === 'rescanned').slice(0, 15);
   const have = jobs.filter(j => j.Status === 'in_library' || j.Status === 'skipped').slice(0, 15);
-  const bad = jobs.filter(j => j.Status === 'failed' || (j.Status === 'needs_review' && !asking(j))).slice(0, 15);
+  const bad = jobs.filter(j => j.Status === 'failed' || (j.Status === 'needs_review' && j.Error !== 'library_review')).slice(0, 15);
   const kind = j => j.Kind === 'album' ? 'Album' : 'Song';
   $('sections').innerHTML =
-    section('Needs your decision', ask.map(j => j.Error === 'replace_singles'
-      ? row(j, 'ask', esc(j.ReviewSummary),
-        `<button data-act="skip" data-id="${j.ID}">Keep singles</button><button class="primary" data-act="download" data-id="${j.ID}">Replace</button>`)
-      : row(j, 'ask', `${esc(j.ReviewSummary)}. Download it anyway?`,
-        `<button data-act="skip" data-id="${j.ID}">Keep mine</button><button class="primary" data-act="download" data-id="${j.ID}">Download</button>`)), '') +
+    section('Needs your decision', ask.map(j => row(j, 'ask', `${esc(j.ReviewSummary)}. Download it anyway?`,
+      `<button data-act="skip" data-id="${j.ID}">Keep mine</button><button class="primary" data-act="download" data-id="${j.ID}">Download</button>`)), '') +
     section('In progress', active.map(j => row(j, 'go', `${kind(j)} · ${esc(j.Status)}…`,
       `<button data-act="cancel" data-id="${j.ID}">Cancel</button>`)), 'Nothing is downloading.') +
     section('Added to your library', done.map(j => row(j, 'ok', kind(j))), '') +

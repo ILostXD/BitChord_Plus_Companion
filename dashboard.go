@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -36,38 +37,23 @@ func (a *acquisitionService) decide(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "job_not_found"})
 		return
 	}
-	singles := job.Error == replaceSinglesReview
-	if job.Status != "needs_review" || job.Error != "library_review" && !singles {
+	if job.Status != "needs_review" || job.Error != "library_review" {
 		a.mu.Unlock()
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "not_waiting_for_a_decision"})
 		return
 	}
 	snapshot := *job
 	snapshot.UpdatedAt = time.Now().UTC()
-	if singles {
-		// "download" is the yes to moving the singles out, "skip" keeps them where they are.
-		snapshot.Status, snapshot.Error = "skipped", ""
-		if input.Action == "download" {
-			snapshot.Status, snapshot.ReviewSummary = "in_library", "Replacing the singles with the album's songs"
-		}
-		err := a.updateLocked(&snapshot)
-		a.mu.Unlock()
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "job_storage_failed"})
-			return
-		}
-		if input.Action == "download" {
-			go a.approveReplaceSingles(snapshot)
-		}
-		writeJSON(w, http.StatusOK, snapshot)
-		return
-	}
 	if input.Action == "skip" {
 		snapshot.Status, snapshot.Error = "skipped", ""
 	} else {
 		snapshot.Status, snapshot.Error, snapshot.Forced = "searching", "", true
 	}
 	err := a.updateLocked(&snapshot)
+	// Remembered for good: the same album (or song) never asks again.
+	if rememberErr := a.rememberChoice(snapshot, input.Action == "skip"); rememberErr != nil {
+		slog.Warn("edition_choice_not_saved", "job_id", snapshot.ID, "error", rememberErr.Error())
+	}
 	// Old duplicates of the same request are answered with it, so one answer is enough.
 	for _, other := range a.jobs {
 		if other.ID != snapshot.ID && other.Status == "needs_review" && other.Error == "library_review" &&

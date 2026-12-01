@@ -289,6 +289,11 @@ func (a *acquisitionService) librarySearch(ctx context.Context, query string, so
 // libraryDecision asks the library and decides. When the library can't be read it says
 // "download": a broken check must never silently block a request.
 func (a *acquisitionService) decideLibrary(ctx context.Context, artist, title, kind, album string, duration int) libraryDecision {
+	return a.applyChoice(artist, title, kind, a.checkLibrary(ctx, artist, title, kind, album, duration))
+}
+
+// checkLibrary: decideLibrary before any remembered answer is applied.
+func (a *acquisitionService) checkLibrary(ctx context.Context, artist, title, kind, album string, duration int) libraryDecision {
 	// Long enough for an album's tracks to be compared too (library album, then Deezer).
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()

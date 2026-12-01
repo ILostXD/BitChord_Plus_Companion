@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -22,9 +19,8 @@ import (
 
 // singlesSettings: what the companion does about singles an album makes redundant.
 type singlesSettings struct {
-	// ReplaceSingles: when an album is added, the user is asked whether its songs the library
-	// also has as singles may be moved out (to <library>/.replaced-singles), with playlists
-	// pointed at the album's tracks. Nothing moves before that yes.
+	// ReplaceSingles: when an album is added, its songs the library also has as singles are
+	// moved out (to <library>/.replaced-singles) and playlists point at the album's tracks.
 	ReplaceSingles bool `json:"replace_singles"`
 	// AlbumFromSingles: request a whole album once this share of its singles is in the library:
 	// "off", "any" (one), "half", or "all".
@@ -79,11 +75,11 @@ func (a *acquisitionService) afterAdded(j acquisitionJob) {
 	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
 	defer cancel()
 	s := a.loadSettings()
-	// Nothing in the library is moved without the user's yes: the album's singles are only
-	// offered for replacing, as a request that waits for a decision.
 	if j.Kind == "album" && s.ReplaceSingles {
-		if err := a.proposeReplaceSingles(ctx, j); err != nil {
-			slog.Warn("replace_singles_proposal_failed", "job_id", j.ID, "error", err.Error())
+		if n, err := a.replaceSingles(ctx, j); err != nil {
+			slog.Warn("replace_singles_failed", "job_id", j.ID, "error", err.Error())
+		} else if n > 0 {
+			slog.Info("replaced_singles", "job_id", j.ID, "songs", n)
 		}
 	}
 	if j.Kind == "track" && s.AlbumFromSingles != "off" {
@@ -198,68 +194,6 @@ func (a *acquisitionService) singleCopies(ctx context.Context, album ndAlbum) (m
 		}
 	}
 	return found, nil
-}
-
-// Status and error of a request that asks whether to replace an album's singles.
-const replaceSinglesReview = "replace_singles"
-
-// proposeReplaceSingles asks, as a request waiting on a decision, whether the library's single
-// copies of the album [j]'s songs (matched by title and credit) may be moved out. It moves nothing.
-func (a *acquisitionService) proposeReplaceSingles(ctx context.Context, j acquisitionJob) error {
-	album, err := a.ndFindAlbum(ctx, j.Artist, j.Title)
-	if err != nil {
-		return err
-	}
-	copies, err := a.singleCopies(ctx, album)
-	if err != nil {
-		return err
-	}
-	var songs []string
-	for id, song := range copies {
-		if !strings.HasPrefix(id, "path:") {
-			songs = append(songs, song.Title)
-		}
-	}
-	if len(songs) == 0 {
-		return nil
-	}
-	sort.Strings(songs)
-	a.mu.Lock()
-	for _, other := range a.jobs {
-		if other.Status == "needs_review" && other.Error == replaceSinglesReview && strings.EqualFold(other.Artist, j.Artist) && strings.EqualFold(other.Title, j.Title) {
-			a.mu.Unlock()
-			return nil // already asked
-		}
-	}
-	a.mu.Unlock()
-	idBytes := make([]byte, 16)
-	if _, err := rand.Read(idBytes); err != nil {
-		return err
-	}
-	now := time.Now().UTC()
-	summary := fmt.Sprintf("%d of its songs are also in your library as singles: %s. Move the singles out (to .replaced-singles) and use the album's songs in your playlists?", len(songs), listSome(songs, 3))
-	if len(songs) == 1 {
-		summary = fmt.Sprintf("“%s” is also in your library as a single. Move the single out (to .replaced-singles) and use the album's song in your playlists?", songs[0])
-	}
-	return a.update(&acquisitionJob{ID: hex.EncodeToString(idBytes), Artist: j.Artist, Title: j.Title, Kind: "album", Cover: j.Cover,
-		Source: "library", Status: "needs_review", Error: replaceSinglesReview, ReviewSummary: summary, CreatedAt: now, UpdatedAt: now})
-}
-
-// approveReplaceSingles does what the user agreed to and records how it went on [j].
-func (a *acquisitionService) approveReplaceSingles(j acquisitionJob) {
-	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
-	defer cancel()
-	n, err := a.replaceSingles(ctx, j)
-	j.UpdatedAt = time.Now().UTC()
-	switch {
-	case err != nil:
-		slog.Warn("replace_singles_failed", "job_id", j.ID, "error", err.Error())
-		j.Status, j.Error = "failed", "replace_singles_failed"
-	default:
-		slog.Info("replaced_singles", "job_id", j.ID, "songs", n)
-		j.ReviewSummary = fmt.Sprintf("Replaced %d singles with the album's songs", n)
-	}
-	_ = a.update(&j)
 }
 
 // replaceSingles moves out the single copies of the album's songs, then points every playlist
