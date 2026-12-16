@@ -6,4 +6,4 @@ contributors, licensed under the GNU General Public License v3.0 like this proje
 
 Changes for the companion: `package main` became `package listen`, `main()` became `Handler()`
 (the party routes, mounted by the companion, without the server's own root page) and `Owns()`,
-and import paths were moved into this module. The protocol, party logic and tests are unchanged.
+and import paths were moved into this module. The protocol is unchanged. The v1.11 Listen Together fixes through upstream `2e7d9d37` are included.
