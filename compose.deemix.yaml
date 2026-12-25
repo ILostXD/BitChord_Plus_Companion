@@ -1,0 +1,12 @@
+services:
+  companion:
+    build:
+      target: with-deemix
+    environment:
+      DEEMIX_LOGIN_FILE: /run/deemix/login.json
+    volumes:
+      - type: bind
+        source: ${DEEMIX_LOGIN_HOST_PATH:?Set the path to deemix's login.json}
+        target: /run/deemix/login.json
+        read_only: true
+        bind: {create_host_path: false}

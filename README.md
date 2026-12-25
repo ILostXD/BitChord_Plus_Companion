@@ -5,12 +5,12 @@
   <p><a href="#setup-with-docker-compose">Setup</a> · <a href="#choose-your-download-and-music-folders">Folder mapping</a> · <a href="#configuration-reference">Configuration</a> · <a href="API.md">API</a> · <a href="#troubleshooting">Troubleshooting</a></p>
 </div>
 
-Companion connects BitChord+ to **Navidrome**. **slskd** and **Qobuz** are optional download providers. It runs on your server, handles shared listening sessions and downloads, and makes upcoming releases available to the app.
+Companion connects BitChord+ to **Navidrome**. **slskd**, **Qobuz** and **deemix** are optional download providers. It runs on your server, handles shared listening sessions and downloads, and makes upcoming releases available to the app.
 
 <p align="center"><a href="https://github.com/ILostXD/BitChord_Plus_Companion/releases/latest"><img src="https://img.shields.io/github/v/release/ILostXD/BitChord_Plus_Companion?style=for-the-badge&labelColor=0d1117&color=fa233b" alt="Latest release"></a></p>
 
 > [!NOTE]
-> **Current version: 1.1.1.** BitChord+ shows which version your companion runs at the bottom of **Requests**, and says when a newer [release](https://github.com/ILostXD/BitChord_Plus_Companion/releases) is out. Companion is a separate service: it does not install, replace or redeploy your existing Navidrome or slskd containers.
+> **Current version: 1.2.0.** BitChord+ shows which version your companion runs at the bottom of **Requests**, and says when a newer [release](https://github.com/ILostXD/BitChord_Plus_Companion/releases) is out. Companion is a separate service: it does not install, replace or redeploy your existing Navidrome or slskd containers.
 
 
 ## What it adds to BitChord+
@@ -26,7 +26,7 @@ Companion connects BitChord+ to **Navidrome**. **slskd** and **Qobuz** are optio
 | Feature | What Companion does |
 | --- | --- |
 | **Jam** | Invite links / QR invitations, shared queues, votes, host-controlled playback and guest permissions. Serves host-library audio to invited members; guests can contribute songs from their own libraries. |
-| **Album and song downloads** | Searches slskd and optional Qobuz in your chosen order, imports matching files and triggers a Navidrome scan. |
+| **Album and song downloads** | Searches slskd, Qobuz and deemix in your chosen order, imports matching files and triggers a Navidrome scan. |
 | **Release-aware matching** | Checks tags and optionally verifies audio fingerprints. Repairs only newly downloaded staging copies; uncertain editions require review. |
 | **Optional Last.fm metadata** | Adds artist/album descriptions and style tags to BitChord+; fills missing artist biographies. Disabled unless the administrator supplies `LASTFM_API_KEY`. |
 | **Upcoming releases** | Uses each user’s native Navidrome artist favorites and public catalogue metadata; no separate Follow list. |
@@ -119,6 +119,23 @@ Find the media account’s numeric IDs with `id -u USERNAME` and `id -g USERNAME
 If using slskd web credentials, leave `SLSKD_API_KEY` blank and set `SLSKD_USERNAME` / `SLSKD_PASSWORD`. These are **not Soulseek credentials**.
 
 The setup helper also offers optional Qobuz subscription credentials and, when both sources are enabled, a first-source preference. Leave the order unset for `slskd,qobuz`, or use `ACQUISITION_PROVIDER_ORDER=qobuz,slskd`. Unconfigured providers are skipped. Source selection is automatic; BitChord+ has no manual source picker.
+
+### Enable deemix as an additional source
+
+Companion can use the [revived deemix CLI](https://github.com/bambanah/deemix) with an existing deemix account configuration. The optional Compose overlay bundles the CLI, reads its existing `login.json` through a read-only mount, and uses a separate temporary profile for each acquisition. The existing deemix web interface and queue can run independently.
+
+Set these additional values in Companion's `.env`, using the actual host path to your existing deemix configuration:
+
+```dotenv
+DEEMIX_LOGIN_HOST_PATH=/srv/deemix/config/login.json
+DEEMIX_BITRATE=flac
+ACQUISITION_PROVIDER_ORDER=deemix,slskd,qobuz
+COMPOSE_FILE=compose.yaml:compose.deemix.yaml
+```
+
+For guided downloads setup, set `COMPOSE_FILE=compose.jam.yaml:compose.downloads.yaml:compose.deemix.yaml` instead. `COMPOSE_FILE` keeps the overlay active on future `docker compose` commands on Linux. Ensure Companion's configured UID/GID can read the login file. Do not copy its contents into the repository or share them with app clients.
+
+Run `docker compose up -d --build`. You can choose `flac`, `320` or `128` for the deemix quality setting. Album requests use the validated Deezer catalogue release ID; track requests search for the requested song and artist, and check its album when specified. Files enter Companion's normal metadata checks and Navidrome scan. Put `deemix` anywhere in the provider order to control when it is tried; older two-source orders automatically append it.
 
 ### Choose your download and music folders
 
@@ -234,9 +251,11 @@ All values belong in the server’s `.env`; never commit it.
 | `NAVIDROME_LIBRARY_PATH`, `SLSKD_DOWNLOAD_PATH` | Container paths; `/music` and `/downloads` in the supplied Compose file. |
 | `COMPANION_UID`, `COMPANION_GID` | Media account IDs; default `10001:10001`. |
 | `ACQUISITION_FORMAT_ORDER` | All three, once each: `flac,mp3,other`, in preference order. |
-| `ACQUISITION_PROVIDER_ORDER` | `slskd,qobuz` or `qobuz,slskd`. |
+| `ACQUISITION_PROVIDER_ORDER` | Any ordering of `slskd,qobuz,deemix`. Legacy two-source orders append deemix. |
 | `ACQUISITION_STALL_TIMEOUT_SECONDS` | Switch stalled slskd peers after 180 seconds without byte progress by default; accepts 30–1800. Locally queued transfers are exempt. |
 | `QOBUZ_USERNAME`, `QOBUZ_PASSWORD` | Optional subscription login. If either is blank, Qobuz is skipped. |
+| `DEEMIX_LOGIN_HOST_PATH` | Host path to an existing deemix `login.json`, used by `compose.deemix.yaml`. |
+| `DEEMIX_BITRATE` | Optional deemix quality, `flac` (default), `320` or `128`. |
 
 After editing configuration, run **`docker compose up -d`**, not just `docker compose restart`. Rebuild when source or Dockerfile changes.
 

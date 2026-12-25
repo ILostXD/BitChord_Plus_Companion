@@ -131,14 +131,18 @@ func registerAcquisition(mux *http.ServeMux, ctx context.Context, cfg config) *a
 }
 
 func (a *acquisitionService) providers() []string {
-	providers := make([]string, 0, 2)
+	providers := make([]string, 0, len(a.cfg.providerOrder))
 	for _, provider := range a.cfg.providerOrder {
 		if provider == "slskd" && a.cfg.slskdURL == "" {
 			continue
 		}
-		if provider != "qobuz" || (a.cfg.qobuzUsername != "" && a.cfg.qobuzPassword != "") {
-			providers = append(providers, provider)
+		if provider == "qobuz" && (a.cfg.qobuzUsername == "" || a.cfg.qobuzPassword == "") {
+			continue
 		}
+		if provider == "deemix" && a.cfg.deemixLoginFile == "" {
+			continue
+		}
+		providers = append(providers, provider)
 	}
 	return providers
 }
@@ -525,6 +529,11 @@ func (a *acquisitionService) run(id string) {
 	}
 	for i := index; i < len(providers); i++ {
 		if j.Source != providers[i] {
+			if j.Source == "deemix" {
+				if err = clearDeemixStaging(a.cfg.downloadPath, j.ID); err != nil {
+					break
+				}
+			}
 			slog.Info("acquisition_provider_fallback", "job_id", j.ID, "from", j.Source, "to", providers[i])
 			j.Source, j.Status, j.Error, j.BatchID, j.Username, j.Files = providers[i], "searching", "", "", "", nil
 			if err = a.update(&j); err != nil {
@@ -547,7 +556,7 @@ func (a *acquisitionService) run(id string) {
 				_ = a.update(&j)
 			}
 		}
-		if errors.Is(err, errMetadataReview) || err == nil || j.Status == "moved" || a.ctx.Err() != nil || j.Error == "slskd_enqueue_failed" || j.SwitchPeer {
+		if errors.Is(err, errMetadataReview) || err == nil || j.Status == "moved" || (j.Source == "deemix" && j.Status == "importing") || a.ctx.Err() != nil || j.Error == "slskd_enqueue_failed" || j.SwitchPeer {
 			break
 		}
 	}
@@ -601,6 +610,9 @@ func (a *acquisitionService) process(ctx context.Context, j *acquisitionJob) err
 			if j.Source == "qobuz" {
 				source = filepath.Join(source, "album")
 			}
+			if j.Source == "deemix" {
+				source = filepath.Join(source, "deemix")
+			}
 			if err := a.removeMovedSource(j, source); err != nil {
 				slog.Warn("acquisition_cleanup_pending", "job_id", j.ID)
 			}
@@ -617,6 +629,9 @@ func (a *acquisitionService) process(ctx context.Context, j *acquisitionJob) err
 	}
 	if j.Source == "qobuz" {
 		return a.processQobuz(ctx, j)
+	}
+	if j.Source == "deemix" {
+		return a.processDeemix(ctx, j)
 	}
 	for {
 		if j.SwitchPeer {

@@ -12,6 +12,7 @@ import (
 var retryableErrors = map[string]bool{
 	"no_suitable_slskd_match": true, "slskd_search_timeout": true, "slskd_search_failed": true,
 	"slskd_download_stalled": true, "slskd_download_failed": true, "qobuz_no_matching_release": true,
+	"deemix_no_matching_release": true, "deemix_download_incomplete": true,
 	"catalogue_unavailable": true, "catalogue_tracklist_unavailable": true, "release_not_found": true, "fingerprint_service_unavailable": true,
 }
 

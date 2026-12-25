@@ -19,6 +19,7 @@ type config struct {
 	formatOrder                                         []string
 	providerOrder                                       []string
 	qobuzUsername, qobuzPassword                        string
+	deemixLoginFile, deemixBitrate                      string
 	acoustidKey                                         string
 	lastfmKey                                           string
 	slskdStallTimeout                                   time.Duration
@@ -35,8 +36,10 @@ func loadConfig() (config, error) {
 		formatOrder:   strings.Split(strings.ToLower(strings.TrimSpace(os.Getenv("ACQUISITION_FORMAT_ORDER"))), ","),
 		providerOrder: strings.Split(strings.ToLower(strings.TrimSpace(os.Getenv("ACQUISITION_PROVIDER_ORDER"))), ","),
 		qobuzUsername: os.Getenv("QOBUZ_USERNAME"), qobuzPassword: os.Getenv("QOBUZ_PASSWORD"),
-		acoustidKey: os.Getenv("ACOUSTID_API_KEY"),
-		lastfmKey:   strings.TrimSpace(os.Getenv("LASTFM_API_KEY")),
+		deemixLoginFile: strings.TrimSpace(os.Getenv("DEEMIX_LOGIN_FILE")),
+		deemixBitrate:   strings.TrimSpace(os.Getenv("DEEMIX_BITRATE")),
+		acoustidKey:     os.Getenv("ACOUSTID_API_KEY"),
+		lastfmKey:       strings.TrimSpace(os.Getenv("LASTFM_API_KEY")),
 	}
 	// Preserve existing deployments; an explicit false enables the lightweight Jam setup.
 	if value := os.Getenv("DOWNLOADS_ENABLED"); value != "" {
@@ -87,8 +90,17 @@ func loadConfig() (config, error) {
 	if c.downloadPath != "" && (!strings.HasPrefix(c.downloadPath, "/") || c.downloadPath == "/" || c.downloadPath == c.libraryPath) {
 		return config{}, errors.New("SLSKD_DOWNLOAD_PATH must be a separate absolute container path")
 	}
-	if c.downloadPath != "" && c.slskdURL == "" && (c.qobuzUsername == "" || c.qobuzPassword == "") {
-		return config{}, errors.New("Downloads require a configured slskd or Qobuz source")
+	if c.downloadPath != "" && c.slskdURL == "" && (c.qobuzUsername == "" || c.qobuzPassword == "") && c.deemixLoginFile == "" {
+		return config{}, errors.New("Downloads require a configured slskd, Qobuz or deemix source")
+	}
+	if c.deemixLoginFile != "" && !filepath.IsAbs(c.deemixLoginFile) {
+		return config{}, errors.New("DEEMIX_LOGIN_FILE must be an absolute path")
+	}
+	if c.deemixBitrate == "" {
+		c.deemixBitrate = "flac"
+	}
+	if c.deemixBitrate != "flac" && c.deemixBitrate != "320" && c.deemixBitrate != "128" {
+		return config{}, errors.New("DEEMIX_BITRATE must be flac, 320 or 128")
 	}
 	if len(c.formatOrder) == 1 && c.formatOrder[0] == "" {
 		c.formatOrder = []string{"flac", "mp3", "other"}
@@ -97,12 +109,22 @@ func loadConfig() (config, error) {
 		return config{}, errors.New("ACQUISITION_FORMAT_ORDER must contain flac,mp3,other exactly once")
 	}
 	if len(c.providerOrder) == 1 && c.providerOrder[0] == "" {
-		c.providerOrder = []string{"slskd", "qobuz"}
+		c.providerOrder = []string{"slskd", "qobuz", "deemix"}
 	}
-	if len(c.providerOrder) != 2 || c.providerOrder[0] == c.providerOrder[1] ||
-		(c.providerOrder[0] != "slskd" && c.providerOrder[0] != "qobuz") ||
-		(c.providerOrder[1] != "slskd" && c.providerOrder[1] != "qobuz") {
-		return config{}, errors.New("ACQUISITION_PROVIDER_ORDER must contain slskd,qobuz exactly once")
+	seen := map[string]bool{}
+	for i, provider := range c.providerOrder {
+		provider = strings.TrimSpace(provider)
+		if (provider != "slskd" && provider != "qobuz" && provider != "deemix") || seen[provider] {
+			return config{}, errors.New("ACQUISITION_PROVIDER_ORDER contains an invalid or repeated source")
+		}
+		c.providerOrder[i], seen[provider] = provider, true
+	}
+	// Older deployments use a two-source order; append the optional provider.
+	if !seen["slskd"] || !seen["qobuz"] {
+		return config{}, errors.New("ACQUISITION_PROVIDER_ORDER must contain slskd and qobuz")
+	}
+	if !seen["deemix"] {
+		c.providerOrder = append(c.providerOrder, "deemix")
 	}
 	return c, nil
 }
