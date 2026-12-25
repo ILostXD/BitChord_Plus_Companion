@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-const serviceVersion = "1.2.0"
+const serviceVersion = "1.2.1"
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
